@@ -1,0 +1,49 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<section class="chart card">
+    <div class="card-heading">
+        <h3>@Title</h3>
+        <span>@Unit</span>
+    </div>
+    <div class="chart-legend">
+        @foreach (var series in Series)
+        {
+            <span><i style="background:@series.Color"></i>@series.Label</span>
+        }
+    </div>
+    <canvas @ref="_canvas" aria-label="@($"{Title} over time in {Unit}")" role="img"></canvas>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Unit { get; set; } = "";
+    [Parameter, EditorRequired] public ChartSeries[] Series { get; set; } = [];
+    [Parameter] public long From { get; set; }
+    [Parameter] public long To { get; set; }
+
+    private IJSObjectReference? _script;
+    private ElementReference _canvas;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            _script ??= await JS.InvokeAsync<IJSObjectReference>("import", "./history-chart.js");
+            await _script.InvokeVoidAsync("draw", _canvas, Series, From, To);
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_script is null)
+            return;
+        try
+        {
+            await _script.InvokeVoidAsync("dispose", _canvas);
+            await _script.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

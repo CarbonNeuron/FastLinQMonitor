@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FastLinQMonitor.Agent/FastLinQMonitor.Agent.csproj" />
+    <Project Path="src/FastLinQMonitor.Contracts/FastLinQMonitor.Contracts.csproj" />
+    <Project Path="src/FastLinQMonitor.Web/FastLinQMonitor.Web.csproj" />
+  </Folder>
+</Solution>

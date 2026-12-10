@@ -1,0 +1,26 @@
+[Unit]
+Description=FastLinQ Monitor node agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/fastlinq-monitor/agent/FastLinQMonitor.Agent
+WorkingDirectory=/opt/fastlinq-monitor/agent
+DynamicUser=yes
+EnvironmentFile=/etc/fastlinq-monitor/agent.env
+Environment="Kestrel__Endpoints__Https__Certificate__Path=%d/agent.crt"
+Environment="Kestrel__Endpoints__Https__Certificate__KeyPath=%d/agent.key"
+LoadCredential=agent.crt:/etc/fastlinq-monitor/agent.crt
+LoadCredential=agent.key:/etc/fastlinq-monitor/agent.key
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

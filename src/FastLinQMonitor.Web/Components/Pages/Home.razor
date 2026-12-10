@@ -1,0 +1,243 @@
+@page "/"
+@implements IAsyncDisposable
+@inject SnapshotStore Store
+
+<PageTitle>FastLinQ Monitor</PageTitle>
+
+<header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>FastLinQ Monitor</div>
+    <form method="post" action="/sign-out">
+        <AntiforgeryToken />
+        <button class="sign-out" type="submit">Sign out</button>
+    </form>
+</header>
+
+<main class="workspace">
+    <div class="page-title">
+        <div>
+            <h1>Adapter overview</h1>
+            <p>Link health, firmware inventory, and hardware counters.</p>
+        </div>
+        @if (_nodes.Count > 0)
+        {
+            <div class="fleet-status"><span class="status-dot"></span>@_nodes.Count(IsLive) / @_nodes.Count reporting</div>
+        }
+    </div>
+
+    @if (_error is not null)
+    {
+        <p class="alert" role="alert">@_error</p>
+    }
+    @if (_nodes.Count == 0)
+    {
+        <section class="card empty">
+            <h2>Waiting for telemetry</h2>
+            <p>Ports will appear when a registered node sends its first snapshot.</p>
+        </section>
+    }
+    else if (SelectedNode is { } node)
+    {
+        <nav class="nodes" aria-label="Proxmox nodes">
+            @foreach (var entry in _nodes)
+            {
+                <button class="node-card @(entry.Snapshot.NodeId == _nodeId ? "selected" : "")"
+                        aria-pressed="@(entry.Snapshot.NodeId == _nodeId)"
+                        @onclick="() => SelectNodeAsync(entry.Snapshot.NodeId)">
+                    <span class="node-name">@entry.Snapshot.NodeId</span>
+                    <span class="node-details">
+                        <span class="@(IsLive(entry) ? "live" : "stale")"><span class="status-dot"></span>@(IsLive(entry) ? "Reporting" : "Stale")</span>
+                        <span>@entry.Snapshot.Ports.Length interfaces</span>
+                    </span>
+                </button>
+            }
+        </nav>
+
+        <div class="section-title">
+            <h2>Physical adapters</h2>
+            <span>Last received <time datetime="@node.ReceivedAt.ToString("O")">@Age(node.ReceivedAt)</time></span>
+        </div>
+        @foreach (var board in node.Snapshot.Ports.GroupBy(port => port.BoardSerial ?? port.PciAddress[..^2]))
+        {
+            <section class="card board">
+                <div class="card-heading">
+                    <h3>@(board.First().BoardSerial is null ? "PCI " : "Board ")@board.Key</h3>
+                    <span>@board.Count() interfaces</span>
+                </div>
+                <div class="table-scroll">
+                    <table>
+                        <thead><tr><th>Interface</th><th>PCI address</th><th>Link</th><th>Firmware</th><th>RX CRC</th><th>No buffer</th></tr></thead>
+                        <tbody>
+                            @foreach (var port in board)
+                            {
+                                <tr class="@(port.PciAddress == _portId ? "current-port" : "")">
+                                    <th scope="row"><button class="port-select" aria-pressed="@(port.PciAddress == _portId)"
+                                            @onclick="() => SelectPortAsync(port.PciAddress)">@port.InterfaceName</button></th>
+                                    <td class="mono">@port.PciAddress</td>
+                                    <td><span class="link @port.Link.ToString().ToLowerInvariant()">@port.Link @Speed(port.SpeedMbps)</span></td>
+                                    <td class="mono">@Display(port.Firmware)</td>
+                                    <td class="mono">@Number(port.Counters.RxCrcErrors)</td>
+                                    <td class="mono">@Number(port.Counters.RxNoBufferDiscards)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        }
+
+        @if (node.Snapshot.Ports.FirstOrDefault(port => port.PciAddress == _portId) is { } selected)
+        {
+            <div class="section-title">
+                <h2>@selected.InterfaceName <span class="section-context">· @selected.PciAddress</span></h2>
+                <label class="range">Window
+                    <select @bind="_minutes" @bind:after="RefreshAsync">
+                        <option value="15">15 minutes</option>
+                        <option value="60">1 hour</option>
+                        <option value="360">6 hours</option>
+                    </select>
+                </label>
+            </div>
+            <div class="charts">
+                <HistoryChart Title="Traffic" Unit="Mb/s" Series="_traffic" From="_from" To="_to" />
+                <HistoryChart Title="Pause frames and discards" Unit="events/s" Series="_events" From="_from" To="_to" />
+            </div>
+            <section class="card counters">
+                <div class="card-heading"><h3>Current totals</h3><span>@Display(selected.MacAddress)</span></div>
+                <dl>
+                    <div><dt>RX dropped</dt><dd>@Number(selected.Counters.RxDropped)</dd></div>
+                    <div><dt>TX dropped</dt><dd>@Number(selected.Counters.TxDropped)</dd></div>
+                    <div><dt>RX pause</dt><dd>@Number(selected.Counters.RxPauseFrames)</dd></div>
+                    <div><dt>TX pause</dt><dd>@Number(selected.Counters.TxPauseFrames)</dd></div>
+                    <div><dt>RX PFC</dt><dd>@Number(selected.Counters.RxPfcFrames)</dd></div>
+                    <div><dt>TX PFC</dt><dd>@Number(selected.Counters.TxPfcFrames)</dd></div>
+                    <div><dt>BRB discards</dt><dd>@Number(selected.Counters.RxBufferDiscards)</dd></div>
+                </dl>
+            </section>
+        }
+        @if (node.Snapshot.Issues.Length > 0)
+        {
+            <details class="card issues">
+                <summary>Collection issues (@node.Snapshot.Issues.Length)</summary>
+                <ul>@foreach (var issue in node.Snapshot.Issues) { <li><strong>@issue.Source</strong> @issue.Detail</li> }</ul>
+            </details>
+        }
+    }
+</main>
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+    private List<NodeStatus> _nodes = [];
+    private ChartSeries[] _traffic = [];
+    private ChartSeries[] _events = [];
+    private string? _nodeId;
+    private string? _portId;
+    private string? _error;
+    private int _minutes = 60;
+    private long _from, _to;
+    private Task? _polling;
+    private bool _isRefreshing;
+    private bool _refreshRequested;
+
+    private NodeStatus? SelectedNode => _nodes.FirstOrDefault(node => node.Snapshot.NodeId == _nodeId);
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+            _polling = PollAsync();
+    }
+
+    private async Task PollAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+                await InvokeAsync(async () =>
+                {
+                    await RefreshAsync();
+                    StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    private Task SelectNodeAsync(string node)
+    {
+        _nodeId = node;
+        _portId = null;
+        return RefreshAsync();
+    }
+
+    private Task SelectPortAsync(string port)
+    {
+        _portId = port;
+        return RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_isRefreshing)
+        {
+            _refreshRequested = true;
+            return;
+        }
+
+        _isRefreshing = true;
+        try
+        {
+            do
+            {
+                _refreshRequested = false;
+                _nodes = await Store.LatestAsync(_stop.Token);
+                if (SelectedNode is null)
+                    _nodeId = _nodes.FirstOrDefault()?.Snapshot.NodeId;
+
+                if (SelectedNode is { } node)
+                {
+                    if (!node.Snapshot.Ports.Any(port => port.PciAddress == _portId))
+                        _portId = node.Snapshot.Ports.FirstOrDefault()?.PciAddress;
+
+                    if (_portId is { } port && _nodeId is { } nodeId)
+                    {
+                        var end = DateTimeOffset.UtcNow;
+                        var start = end.AddMinutes(-_minutes);
+                        var history = await Store.HistoryAsync(nodeId, start.AddMinutes(-1), _stop.Token);
+                        if (_nodeId == nodeId && _portId == port)
+                        {
+                            _from = start.ToUnixTimeMilliseconds();
+                            _to = end.ToUnixTimeMilliseconds();
+                            (_traffic, _events) = NetworkHistory.Build(history, port);
+                        }
+                    }
+                }
+                _error = null;
+            } while (_refreshRequested && !_stop.IsCancellationRequested);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            _error = "Telemetry storage is temporarily unavailable.";
+        }
+        finally { _isRefreshing = false; }
+    }
+
+    private static bool IsLive(NodeStatus node) => DateTimeOffset.UtcNow - node.ReceivedAt < TimeSpan.FromSeconds(60);
+    private static string Age(DateTimeOffset time)
+    {
+        var seconds = Math.Max(0, (int)(DateTimeOffset.UtcNow - time).TotalSeconds);
+        return seconds < 60 ? $"{seconds}s ago" : seconds < 3600 ? $"{seconds / 60}m ago" : $"{seconds / 3600}h ago";
+    }
+    private static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
+    private static string Number(ulong? value) => value?.ToString("N0") ?? "—";
+    private static string Speed(int? mbps) => mbps is null ? "" :
+        mbps >= 1000 ? $"· {(mbps.Value / 1000d):0.#} Gb/s" : $"· {mbps} Mb/s";
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        if (_polling is not null)
+            await _polling;
+        _stop.Dispose();
+    }
+}
