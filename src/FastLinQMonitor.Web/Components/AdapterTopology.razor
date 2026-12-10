@@ -20,7 +20,7 @@
                             if (function.Ethernet is { } nic)
                             {
                                 <button type="button" class="function-row port-select"
-                                        aria-pressed="@(SelectedPci == nic.PciAddress)"
+                                        aria-pressed="@(SelectedPci == nic.PciAddress ? "true" : "false")"
                                         title="View Ethernet counters"
                                         @onclick="() => OnSelect.InvokeAsync(nic.PciAddress)">
                                     <span><strong>@nic.InterfaceName</strong><span class="mono function-address">@nic.PciAddress</span></span>

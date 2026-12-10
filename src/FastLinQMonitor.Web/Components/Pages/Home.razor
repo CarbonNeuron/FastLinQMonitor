@@ -45,7 +45,7 @@
             @foreach (var entry in _nodes)
             {
                 <button class="node-card @(entry.Snapshot.NodeId == _nodeId ? "selected" : "")"
-                        aria-pressed="@(entry.Snapshot.NodeId == _nodeId)"
+                        aria-pressed="@(entry.Snapshot.NodeId == _nodeId ? "true" : "false")"
                         @onclick="() => SelectNodeAsync(entry.Snapshot.NodeId)">
                     <span class="node-name">@entry.Snapshot.NodeId</span>
                     <span class="node-details">
@@ -63,8 +63,8 @@
         <AdapterTopology Snapshot="node.Snapshot" SelectedPci="@_portId" OnSelect="SelectPortAsync" OnStorage="SelectStorage" />
 
         <nav class="view-tabs" aria-label="Adapter statistics">
-            <button type="button" aria-pressed="@(!_showStorage)" @onclick="() => _showStorage = false">Ethernet</button>
-            <button type="button" aria-pressed="@_showStorage" @onclick="() => SelectStorage(null)">iSCSI</button>
+            <button type="button" aria-pressed="@(_showStorage ? "false" : "true")" @onclick="() => _showStorage = false">Ethernet</button>
+            <button type="button" aria-pressed="@(_showStorage ? "true" : "false")" @onclick="() => SelectStorage(null)">iSCSI</button>
         </nav>
         @if (_showStorage)
         {

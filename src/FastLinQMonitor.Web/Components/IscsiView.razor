@@ -21,10 +21,10 @@ else
     @if (Inventory.Hosts.Length > 0)
     {
         <div class="storage-filters" aria-label="Filter iSCSI sessions by initiator">
-            <button type="button" aria-pressed="@(SelectedHost is null)" @onclick="() => OnHost.InvokeAsync(null)">All initiators</button>
+            <button type="button" aria-pressed="@(SelectedHost is null ? "true" : "false")" @onclick="() => OnHost.InvokeAsync(null)">All initiators</button>
             @foreach (var host in Inventory.Hosts)
             {
-                <button type="button" aria-pressed="@(SelectedHost == host.Name)" @onclick="() => OnHost.InvokeAsync(host.Name)">
+                <button type="button" aria-pressed="@(SelectedHost == host.Name ? "true" : "false")" @onclick="() => OnHost.InvokeAsync(host.Name)">
                     @host.Name @if (host.Placement?.PhysicalPort is { } port) { <span> · @port</span> }
                 </button>
             }
