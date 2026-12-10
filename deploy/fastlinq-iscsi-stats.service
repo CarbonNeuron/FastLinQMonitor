@@ -1,10 +1,11 @@
 [Unit]
 Description=Read Open-iSCSI protocol counters for FastLinQ Monitor
 After=iscsid.service
-ConditionPathIsExecutable=/usr/bin/iscsiadm
+ConditionFileIsExecutable=/usr/bin/iscsiadm
 
 [Service]
 Type=oneshot
+ExecCondition=/usr/bin/systemctl is-active --quiet iscsid.service
 ExecStart=/usr/bin/python3 -I /opt/fastlinq-monitor/read-iscsi-stats.py
 RuntimeDirectory=fastlinq-iscsi
 RuntimeDirectoryPreserve=yes
