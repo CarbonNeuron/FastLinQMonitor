@@ -1,0 +1,20 @@
+[Unit]
+Description=Read Open-iSCSI protocol counters for FastLinQ Monitor
+After=iscsid.service
+ConditionPathIsExecutable=/usr/bin/iscsiadm
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/fastlinq-monitor/read-iscsi-stats.py
+RuntimeDirectory=fastlinq-iscsi
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+TimeoutStartSec=12
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+UMask=0077

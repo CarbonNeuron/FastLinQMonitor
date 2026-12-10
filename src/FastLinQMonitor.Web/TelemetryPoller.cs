@@ -49,7 +49,7 @@ internal sealed class TelemetryPoller(PollingTarget[] targets, SnapshotStore sto
         using var http = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(10),
-            MaxResponseContentBufferSize = 128 * 1024
+            MaxResponseContentBufferSize = 512 * 1024
         };
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", target.Token);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
@@ -89,5 +89,15 @@ internal sealed class TelemetryPoller(PollingTarget[] targets, SnapshotStore sto
             p.PciAddress is { Length: 12 } && p.InterfaceName is { Length: > 0 and <= 15 } &&
             p.Driver is { Length: > 0 and <= 32 } && p.SpeedMbps is not <= 0) &&
         snapshot.Ports.Select(p => p.PciAddress).Distinct(StringComparer.OrdinalIgnoreCase).Count() == snapshot.Ports.Length &&
-        snapshot.Issues.All(issue => issue is not null && !string.IsNullOrWhiteSpace(issue.Source) && issue.Detail is not null);
+        snapshot.Issues.All(issue => issue is not null && !string.IsNullOrWhiteSpace(issue.Source) && issue.Detail is not null) &&
+        IsValid(snapshot.Iscsi);
+
+    private static bool IsValid(IscsiInventory? inventory) =>
+        inventory is null || (
+            inventory.Hosts is { Length: <= 128 } && inventory.Sessions is { Length: <= 512 } &&
+            inventory.Hosts.All(host => host is not null && !string.IsNullOrWhiteSpace(host.Name)) &&
+            inventory.Sessions.All(session => session is not null && session.Id >= 0 &&
+                session.Connections is not null && session.Connections.All(connection => connection is not null) &&
+                session.Paths is not null && session.Paths.All(path => path is not null)));
+
 }

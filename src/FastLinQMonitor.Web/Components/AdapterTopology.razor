@@ -1,0 +1,71 @@
+<div class="topology-grid">
+    @foreach (var card in Functions.GroupBy(item => item.Card))
+    {
+        var label = card.Select(item => item.Placement?.CardLabel).FirstOrDefault(text => text is not null);
+        <section class="card board topology-card">
+            <div class="card-heading">
+                <div>
+                    <h3>@(label ?? "FastLinQ adapter")</h3>
+                    <p class="topology-id mono">@card.Key</p>
+                </div>
+            </div>
+            <div class="physical-ports">
+                @foreach (var jack in card.GroupBy(item => item.Placement?.PhysicalPort)
+                    .OrderBy(group => group.Key is null).ThenBy(group => group.Key, StringComparer.Ordinal))
+                {
+                    <div class="physical-port">
+                        <h4 title="@jack.Select(item => item.Placement?.Source).FirstOrDefault(source => source is not null)"><span class="port-icon" aria-hidden="true"></span>@(jack.Key ?? "Unmapped physical port")</h4>
+                        @foreach (var function in jack.OrderBy(item => item.Address, StringComparer.Ordinal))
+                        {
+                            if (function.Ethernet is { } nic)
+                            {
+                                <button type="button" class="function-row port-select"
+                                        aria-pressed="@(SelectedPci == nic.PciAddress)"
+                                        title="View Ethernet counters"
+                                        @onclick="() => OnSelect.InvokeAsync(nic.PciAddress)">
+                                    <span><strong>@nic.InterfaceName</strong><span class="mono function-address">@nic.PciAddress</span></span>
+                                    <span class="link @nic.Link.ToString().ToLowerInvariant()">@nic.Link @Speed(nic.SpeedMbps)</span>
+                                </button>
+                                @if (nic.Details?.NetworkMaster is { } master)
+                                {
+                                    <p class="function-detail">Member of <span class="mono">@master</span></p>
+                                }
+                            }
+                            else if (function.Storage is { } hba)
+                            {
+                                <button type="button" class="function-row port-select"
+                                        title="View iSCSI sessions"
+                                        @onclick="() => OnStorage.InvokeAsync(hba.Name)">
+                                    <span><strong>iSCSI · @hba.Name</strong><span class="mono function-address">@hba.PciAddress</span></span>
+                                    <span class="function-count">@Snapshot.Iscsi?.Sessions.Count(session => session.Host == hba.Name) sessions</span>
+                                </button>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public NodeSnapshot Snapshot { get; set; } = null!;
+    [Parameter] public string? SelectedPci { get; set; }
+    [Parameter] public EventCallback<string> OnSelect { get; set; }
+    [Parameter] public EventCallback<string> OnStorage { get; set; }
+
+    private sealed record Function(string Card, string? Address, PortPlacement? Placement,
+        PortSample? Ethernet, IscsiHostSample? Storage);
+
+    private IEnumerable<Function> Functions =>
+        Snapshot.Ports.Select(port => new Function(
+            port.BoardSerial ?? port.PciAddress[..^2], port.PciAddress, port.Placement, port, null))
+        .Concat((Snapshot.Iscsi?.Hosts ?? [])
+            .Where(host => host.PciAddress is { Length: 12 } &&
+                (host.BoardSerial is not null || host.Placement?.CardLabel is not null))
+            .Select(host => new Function(host.BoardSerial ?? host.PciAddress![..^2], host.PciAddress,
+                host.Placement, null, host)));
+
+    private static string Speed(int? mbps) => mbps is null ? "" :
+        mbps >= 1000 ? $"· {(mbps.Value / 1000d):0.#} Gb/s" : $"· {mbps} Mb/s";
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the FastLinQ Monitor Open-iSCSI protocol counters
+
+[Timer]
+OnBootSec=10
+OnUnitActiveSec=30
+AccuracySec=2
+
+[Install]
+WantedBy=timers.target

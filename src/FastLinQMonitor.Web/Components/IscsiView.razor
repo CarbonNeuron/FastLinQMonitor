@@ -1,0 +1,130 @@
+@if (Inventory is null)
+{
+    <section class="card empty"><p>Waiting for iSCSI inventory from the agent.</p></section>
+}
+else if (!Inventory.KernelVisible)
+{
+    <section class="card empty"><p>Linux iSCSI interfaces are unavailable on this node.</p></section>
+}
+else
+{
+    <div class="storage-summary">
+        <span><strong>@Inventory.Hosts.Length</strong> initiators</span>
+        <span><strong>@Inventory.Sessions.Length</strong> sessions</span>
+        <span><strong>@Inventory.Sessions.Sum(session => session.Paths.Length)</strong> SCSI paths</span>
+        @if (Inventory.ProtocolCountersAt is { } time)
+        {
+            <span>Protocol counters <time datetime="@time.ToString("O")">@time.ToUniversalTime().ToString("HH:mm:ss 'UTC'")</time></span>
+        }
+    </div>
+
+    @if (Inventory.Hosts.Length > 0)
+    {
+        <div class="storage-filters" aria-label="Filter iSCSI sessions by initiator">
+            <button type="button" aria-pressed="@(SelectedHost is null)" @onclick="() => OnHost.InvokeAsync(null)">All initiators</button>
+            @foreach (var host in Inventory.Hosts)
+            {
+                <button type="button" aria-pressed="@(SelectedHost == host.Name)" @onclick="() => OnHost.InvokeAsync(host.Name)">
+                    @host.Name @if (host.Placement?.PhysicalPort is { } port) { <span> · @port</span> }
+                </button>
+            }
+        </div>
+
+        <section class="card board">
+            <div class="table-scroll">
+                <table>
+                    <thead><tr><th>Initiator</th><th>Transport</th><th>Adapter port</th><th>PCI address</th><th>Initiator address</th></tr></thead>
+                    <tbody>
+                        @foreach (var host in Inventory.Hosts)
+                        {
+                            <tr>
+                                <th scope="row">@host.Name</th><td>@Text(host.Transport)</td>
+                                <td>@Text(host.Placement?.PhysicalPort)</td>
+                                <td class="mono">@Text(host.PciAddress)</td><td class="mono">@Text(host.InitiatorAddress)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+
+    @if (!Sessions.Any())
+    {
+        <section class="card empty"><p>No active sessions for this selection.</p></section>
+    }
+    @foreach (var session in Sessions)
+    {
+        <details class="card session" @key="session.Id">
+            <summary>
+                <span><strong>Session @session.Id</strong><span class="session-target mono">@Text(session.Target)</span></span>
+                <span class="session-state">@Text(session.Host) · @Text(session.State) · @session.Paths.Length paths</span>
+            </summary>
+            <div class="session-body">
+                <div class="session-portals">
+                    @foreach (var connection in session.Connections)
+                    {
+                        <span class="mono">@Portal(connection) <span class="link">@Text(connection.State)</span></span>
+                    }
+                </div>
+                @if (session.Protocol is { } protocol)
+                {
+                    <dl class="protocol-stats">
+                        <div><dt>SCSI commands</dt><dd>@Number(protocol.ScsiCommands)</dd></div>
+                        <div><dt>SCSI responses</dt><dd>@Number(protocol.ScsiResponses)</dd></div>
+                        <div><dt>Digest errors</dt><dd>@Number(protocol.DigestErrors)</dd></div>
+                        <div><dt>Timeouts</dt><dd>@Number(protocol.TimeoutErrors)</dd></div>
+                        <div><dt>Aborts</dt><dd>@Number(protocol.Aborts)</dd></div>
+                        <div><dt>Reported RX octets</dt><dd>@Number(protocol.RxDataOctets)</dd></div>
+                        <div><dt>Reported TX octets</dt><dd>@Number(protocol.TxDataOctets)</dd></div>
+                    </dl>
+                }
+                @if (session.Paths.Length > 0)
+                {
+                    <div class="table-scroll">
+                        <table>
+                            <thead><tr><th>SCSI path</th><th>Device</th><th>State</th><th>Queue depth</th><th>Read / written</th><th>Reads / writes</th><th>Errors</th><th>Timeouts</th></tr></thead>
+                            <tbody>
+                                @foreach (var path in session.Paths)
+                                {
+                                    <tr>
+                                        <th scope="row" class="mono">@path.ScsiAddress</th><td class="mono">@Text(path.BlockDevice)</td>
+                                        <td>@Text(path.State)</td><td>@(path.QueueDepth?.ToString() ?? "—")</td>
+                                        <td class="mono">@Bytes(path.Block?.ReadBytes) / @Bytes(path.Block?.WrittenBytes)</td>
+                                        <td class="mono">@Number(path.Block?.Reads) / @Number(path.Block?.Writes)</td>
+                                        <td class="mono">@Number(path.Errors)</td><td class="mono">@Number(path.Timeouts)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </details>
+    }
+}
+
+@code {
+    [Parameter] public IscsiInventory? Inventory { get; set; }
+    [Parameter] public string? SelectedHost { get; set; }
+    [Parameter] public EventCallback<string?> OnHost { get; set; }
+
+    private IEnumerable<IscsiSessionSample> Sessions =>
+        (Inventory?.Sessions ?? []).Where(session => SelectedHost is null || session.Host == SelectedHost);
+
+    private static string Text(string? text) => string.IsNullOrWhiteSpace(text) ? "—" : text;
+    private static string Number(ulong? value) => value?.ToString("N0") ?? "—";
+    private static string Portal(IscsiConnectionSample connection) =>
+        connection.Address is { } address && connection.Port is { } port
+            ? address.Contains(':') ? $"[{address}]:{port}" : $"{address}:{port}"
+            : Text(connection.Address);
+
+    private static string Bytes(ulong? value) => value is null ? "—" : value.Value switch
+    {
+        >= 1UL << 40 => $"{value.Value / (double)(1UL << 40):0.##} TiB",
+        >= 1UL << 30 => $"{value.Value / (double)(1UL << 30):0.##} GiB",
+        >= 1UL << 20 => $"{value.Value / (double)(1UL << 20):0.##} MiB",
+        >= 1UL << 10 => $"{value.Value / (double)(1UL << 10):0.##} KiB",
+        _ => $"{value.Value} B"
+    };
+}

@@ -58,3 +58,24 @@ X-authentik-uid from the proxy. Restrict all backend ingress to the trusted
 proxy and configure it to strip inbound identity headers and replace them
 with the verified values from Authentik. Configure this for WebSocket
 requests as well as page requests.
+
+## Physical ports and iSCSI
+
+The adapter map groups Linux interfaces and FastLinQ offload functions by
+card and physical port. Linux-reported physical ports take precedence.
+For drivers that omit physical numbering, import the vendor's inventory:
+
+    QCScli -protocol local 'list -f BDF devcon' | python3 deploy/import-qcs-topology.py > topology.json
+
+Install the JSON on the node and set FASTLINQ_TOPOLOGY_FILE to that file
+in the agent's environment. The import defaults to PCI domain 0000.
+A PCI function or a Linux device name alone cannot establish a jack number.
+
+The unprivileged agent reads iSCSI hosts, active sessions, portals, and
+individual SCSI paths from sysfs. It shows kernel block I/O and SCSI errors
+per path. For protocol counters, optionally install deploy/read-iscsi-stats.py
+under /opt/fastlinq-monitor and enable fastlinq-iscsi-stats.timer with its
+corresponding service. This separate, one-shot root service runs only the
+fixed read-only iscsiadm statistics query. The agent reads the allowlisted
+counters from its local report. Session metadata and protocol counters are
+shown from the most recent snapshot. Ethernet chart history stays separate.

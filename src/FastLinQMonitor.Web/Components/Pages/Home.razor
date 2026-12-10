@@ -60,36 +60,17 @@
             <h2>Physical adapters</h2>
             <span>Last received <time datetime="@node.ReceivedAt.ToString("O")">@Age(node.ReceivedAt)</time></span>
         </div>
-        @foreach (var board in node.Snapshot.Ports.GroupBy(port => port.BoardSerial ?? port.PciAddress[..^2]))
-        {
-            <section class="card board">
-                <div class="card-heading">
-                    <h3>@(board.First().BoardSerial is null ? "PCI " : "Board ")@board.Key</h3>
-                    <span>@board.Count() interfaces</span>
-                </div>
-                <div class="table-scroll">
-                    <table>
-                        <thead><tr><th>Interface</th><th>PCI address</th><th>Link</th><th>Firmware</th><th>RX CRC</th><th>No buffer</th></tr></thead>
-                        <tbody>
-                            @foreach (var port in board)
-                            {
-                                <tr class="@(port.PciAddress == _portId ? "current-port" : "")">
-                                    <th scope="row"><button class="port-select" aria-pressed="@(port.PciAddress == _portId)"
-                                            @onclick="() => SelectPortAsync(port.PciAddress)">@port.InterfaceName</button></th>
-                                    <td class="mono">@port.PciAddress</td>
-                                    <td><span class="link @port.Link.ToString().ToLowerInvariant()">@port.Link @Speed(port.SpeedMbps)</span></td>
-                                    <td class="mono">@Display(port.Firmware)</td>
-                                    <td class="mono">@Number(port.Counters.RxCrcErrors)</td>
-                                    <td class="mono">@Number(port.Counters.RxNoBufferDiscards)</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-        }
+        <AdapterTopology Snapshot="node.Snapshot" SelectedPci="@_portId" OnSelect="SelectPortAsync" OnStorage="SelectStorage" />
 
-        @if (node.Snapshot.Ports.FirstOrDefault(port => port.PciAddress == _portId) is { } selected)
+        <nav class="view-tabs" aria-label="Adapter statistics">
+            <button type="button" aria-pressed="@(!_showStorage)" @onclick="() => _showStorage = false">Ethernet</button>
+            <button type="button" aria-pressed="@_showStorage" @onclick="() => SelectStorage(null)">iSCSI</button>
+        </nav>
+        @if (_showStorage)
+        {
+            <IscsiView Inventory="node.Snapshot.Iscsi" SelectedHost="@_storageHost" OnHost="SelectStorage" />
+        }
+        else if (node.Snapshot.Ports.FirstOrDefault(port => port.PciAddress == _portId) is { } selected)
         {
             <div class="section-title">
                 <h2>@selected.InterfaceName <span class="section-context">· @selected.PciAddress</span></h2>
@@ -100,6 +81,14 @@
                         <option value="360">6 hours</option>
                     </select>
                 </label>
+            </div>
+            <div class="port-meta">
+                <span>@Display(selected.Firmware)</span>
+                <span>@Display(selected.Placement?.PhysicalPort)</span>
+                @if (selected.Placement?.FirmwareLabel is { } label) { <span>Firmware label @label</span> }
+                @if (selected.Details?.Mtu is { } mtu) { <span>MTU @mtu</span> }
+                @if (selected.Details?.NetworkMaster is { } master) { <span>Member of @master</span> }
+                @if (selected.Details?.PermanentMac is { } mac) { <span>Permanent MAC @mac</span> }
             </div>
             <div class="charts">
                 <HistoryChart Title="Traffic" Unit="Mb/s" Series="_traffic" From="_from" To="_to" />
@@ -115,8 +104,39 @@
                     <div><dt>RX PFC</dt><dd>@Number(selected.Counters.RxPfcFrames)</dd></div>
                     <div><dt>TX PFC</dt><dd>@Number(selected.Counters.TxPfcFrames)</dd></div>
                     <div><dt>BRB discards</dt><dd>@Number(selected.Counters.RxBufferDiscards)</dd></div>
+                    <div><dt>RX CRC</dt><dd>@Number(selected.Counters.RxCrcErrors)</dd></div>
+                    <div><dt>No buffer</dt><dd>@Number(selected.Counters.RxNoBufferDiscards)</dd></div>
+                    @if (selected.Details is { } extra)
+                    {
+                        <div><dt>Align errors</dt><dd>@Number(extra.RxAlignErrors)</dd></div>
+                        <div><dt>Carrier errors</dt><dd>@Number(extra.RxCarrierErrors)</dd></div>
+                        <div><dt>Oversize packets</dt><dd>@Number(extra.RxOversizePackets)</dd></div>
+                        <div><dt>Undersize packets</dt><dd>@Number(extra.RxUndersizePackets)</dd></div>
+                        <div><dt>RX multicast</dt><dd>@Number(extra.RxMulticastPackets)</dd></div>
+                        <div><dt>RX broadcast</dt><dd>@Number(extra.RxBroadcastPackets)</dd></div>
+                        <div><dt>TX error drops</dt><dd>@Number(extra.TxErrorDrops)</dd></div>
+                        <div><dt>Link changes</dt><dd>@Number(extra.LinkChanges)</dd></div>
+                    }
                 </dl>
             </section>
+            @if (selected.Details?.Queues is { Length: > 0 } queues)
+            {
+                <details class="card session">
+                    <summary>RX queues (@queues.Length)</summary>
+                    <div class="table-scroll">
+                        <table>
+                            <thead><tr><th>Queue</th><th>Packets</th><th>Hardware errors</th><th>Allocation errors</th></tr></thead>
+                            <tbody>
+                                @foreach (var queue in queues)
+                                {
+                                    <tr><th scope="row">@queue.Queue</th><td>@Number(queue.Packets)</td>
+                                    <td>@Number(queue.HardwareErrors)</td><td>@Number(queue.AllocationErrors)</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            }
         }
         @if (node.Snapshot.Issues.Length > 0)
         {
@@ -135,6 +155,8 @@
     private ChartSeries[] _events = [];
     private string? _nodeId;
     private string? _portId;
+    private string? _storageHost;
+    private bool _showStorage;
     private string? _error;
     private int _minutes = 60;
     private long _from, _to;
@@ -171,13 +193,21 @@
     {
         _nodeId = node;
         _portId = null;
+        _storageHost = null;
         return RefreshAsync();
     }
 
     private Task SelectPortAsync(string port)
     {
         _portId = port;
+        _showStorage = false;
         return RefreshAsync();
+    }
+
+    private void SelectStorage(string? host)
+    {
+        _storageHost = host;
+        _showStorage = true;
     }
 
     private async Task RefreshAsync()
@@ -234,9 +264,6 @@
     }
     private static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
     private static string Number(ulong? value) => value?.ToString("N0") ?? "—";
-    private static string Speed(int? mbps) => mbps is null ? "" :
-        mbps >= 1000 ? $"· {(mbps.Value / 1000d):0.#} Gb/s" : $"· {mbps} Mb/s";
-
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();

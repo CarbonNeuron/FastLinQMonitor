@@ -13,7 +13,8 @@ public sealed record NodeSnapshot(
     Guid BootId,
     DateTimeOffset CapturedAt,
     PortSample[] Ports,
-    CollectionIssue[] Issues);
+    CollectionIssue[] Issues,
+    IscsiInventory? Iscsi = null);
 
 public sealed record PortSample(
     string PciAddress,
@@ -24,7 +25,32 @@ public sealed record PortSample(
     string? MacAddress,
     LinkState Link,
     int? SpeedMbps,
-    PortCounters Counters);
+    PortCounters Counters,
+    PortPlacement? Placement = null,
+    EthernetDetails? Details = null);
+
+public sealed record PortPlacement(
+    string? CardLabel,
+    string? PhysicalPort,
+    string? FirmwareLabel,
+    string? Source);
+
+public sealed record EthernetDetails(
+    string? NetworkMaster,
+    int? Mtu,
+    string? PermanentMac,
+    string? Duplex,
+    ulong? RxAlignErrors,
+    ulong? RxCarrierErrors,
+    ulong? RxOversizePackets,
+    ulong? RxUndersizePackets,
+    ulong? RxMulticastPackets,
+    ulong? RxBroadcastPackets,
+    ulong? TxErrorDrops,
+    ulong? LinkChanges,
+    RxQueueSample[] Queues);
+
+public sealed record RxQueueSample(int Queue, ulong? Packets, ulong? HardwareErrors, ulong? AllocationErrors);
 
 public enum LinkState { Unknown, Down, Up }
 

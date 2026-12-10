@@ -6,11 +6,14 @@ using FastLinQMonitor.Contracts;
 
 namespace FastLinQMonitor.Agent;
 
-internal sealed class LinuxCollector(string nodeId)
+internal sealed partial class LinuxCollector(string nodeId)
 {
     private readonly Guid _bootId = Guid.Parse(File.ReadAllText("/proc/sys/kernel/random/boot_id"));
     private Dictionary<string, string?> _serials = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset _refreshInventoryAt;
+    private readonly NodeTopology _topology = NodeTopology.Load();
+    private Dictionary<string, string> _driverPorts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> _permanentMacs = new(StringComparer.Ordinal);
 
     public async Task<NodeSnapshot> CollectAsync(CancellationToken cancellationToken)
     {
@@ -25,6 +28,9 @@ internal sealed class LinuxCollector(string nodeId)
                 {
                     _serials = ParseSerials(inventory);
                     _refreshInventoryAt = capturedAt.AddMinutes(5);
+                    _permanentMacs.Clear();
+                    var driverPorts = await ReadCommandAsync("/usr/sbin/devlink", ["-j", "port", "show"], "devlink ports", issues, cancellationToken);
+                    _driverPorts = NodeTopology.ParseDriverPorts(driverPorts);
                 }
                 catch (JsonException error)
                 {
@@ -49,6 +55,13 @@ internal sealed class LinuxCollector(string nodeId)
             var driverInfo = await ReadCommandAsync("/usr/sbin/ethtool", ["-i", name], $"{name} driver", issues, cancellationToken);
             var statistics = await ReadCommandAsync("/usr/sbin/ethtool", ["-S", name], $"{name} statistics", issues, cancellationToken);
             var fields = ParseFields(statistics);
+            if (!_permanentMacs.TryGetValue(pciAddress, out var permanentMac))
+            {
+                var output = await ReadCommandAsync("/usr/sbin/ethtool", ["-P", name], $"{name} permanent MAC", issues, cancellationToken);
+                permanentMac = ParseFields(output).GetValueOrDefault("Permanent address");
+                if (output is not null)
+                    _permanentMacs[pciAddress] = permanentMac;
+            }
             var counters = new PortCounters(
                 Counter(ReadFile(path, "statistics/rx_bytes")),
                 Counter(ReadFile(path, "statistics/tx_bytes")),
@@ -69,17 +82,31 @@ internal sealed class LinuxCollector(string nodeId)
                 "0" => LinkState.Down,
                 _ => ReadFile(path, "operstate") == "down" ? LinkState.Down : LinkState.Unknown
             };
-            var speed = int.TryParse(ReadFile(path, "speed"), CultureInfo.InvariantCulture, out var mbps) && mbps > 0
-                ? mbps
-                : (int?)null;
+            var speed = ReadInteger(path, "speed");
+            var details = new EthernetDetails(
+                LinkTargetName($"{path}/master"), ReadInteger(path, "mtu"), permanentMac,
+                ReadFile(path, "duplex"),
+                Counter(fields.GetValueOrDefault("rx_align_errors")),
+                Counter(fields.GetValueOrDefault("rx_carrier_errors")),
+                Counter(fields.GetValueOrDefault("rx_oversize_packets")),
+                Counter(fields.GetValueOrDefault("rx_undersize_packets")),
+                Counter(fields.GetValueOrDefault("rx_mcast_pkts")),
+                Counter(fields.GetValueOrDefault("rx_bcast_pkts")),
+                Counter(fields.GetValueOrDefault("tx_err_drop_pkts")),
+                Counter(fields.GetValueOrDefault("link_change_count")),
+                ParseQueues(statistics));
+            var physicalName = ReadFile(path, "phys_port_name");
+            var reportedPort = _driverPorts.GetValueOrDefault(name) ?? NodeTopology.PhysicalName(physicalName);
+            var placement = _topology.Resolve(pciAddress, reportedPort, ReadFile(path, "device/label"));
             ports.Add(new(pciAddress, name, driver, _serials.GetValueOrDefault(pciAddress),
                 ParseFields(driverInfo).GetValueOrDefault("firmware-version"), ReadFile(path, "address"),
-                link, speed, counters));
+                link, speed > 0 ? speed : null, counters, placement, details));
         }
 
         if (ports.Count == 0)
             issues.Add(new("sysfs", "No qede network interfaces were found."));
-        return new(nodeId, _bootId, capturedAt, ports.OrderBy(port => port.PciAddress).ToArray(), issues.ToArray());
+        var iscsi = CollectIscsi(capturedAt, issues, cancellationToken);
+        return new(nodeId, _bootId, capturedAt, ports.OrderBy(port => port.PciAddress).ToArray(), issues.ToArray(), iscsi);
     }
 
     private static Dictionary<string, string?> ParseSerials(string output)
@@ -91,7 +118,7 @@ internal sealed class LinuxCollector(string nodeId)
             return serials;
         foreach (var device in devices.EnumerateObject())
         {
-            if (device.Name.StartsWith("pci/", StringComparison.Ordinal) &&
+            if (device.Name.Length == 16 && device.Name.StartsWith("pci/", StringComparison.Ordinal) &&
                 device.Value.TryGetProperty("board.serial_number", out var serial) &&
                 serial.ValueKind == JsonValueKind.String)
                 serials[device.Name[4..]] = serial.GetString();
@@ -112,6 +139,40 @@ internal sealed class LinuxCollector(string nodeId)
         }
         return fields;
     }
+
+    private static RxQueueSample[] ParseQueues(string? output)
+    {
+        if (output is null)
+            return [];
+
+        var queues = new SortedDictionary<int, Dictionary<string, ulong>>();
+        foreach (var line in output.Split('\n'))
+        {
+            var colon = line.IndexOf(':');
+            if (colon < 1 || !int.TryParse(line.AsSpan(0, colon), CultureInfo.InvariantCulture, out var queue) || queue < 0)
+                continue;
+            var rest = line[(colon + 1)..];
+            var delimiter = rest.IndexOf(':');
+            if (delimiter < 1 || Counter(rest[(delimiter + 1)..].Trim()) is not { } value)
+                continue;
+            var name = rest[..delimiter].Trim();
+            if (name is not ("rcv_pkts" or "rx_hw_errors" or "rx_alloc_errors"))
+                continue;
+            if (!queues.TryGetValue(queue, out var fields))
+                queues[queue] = fields = new(StringComparer.Ordinal);
+            fields[name] = value;
+        }
+
+        return queues.Select(queue => new RxQueueSample(queue.Key,
+            QueueCounter("rcv_pkts", queue.Value), QueueCounter("rx_hw_errors", queue.Value),
+            QueueCounter("rx_alloc_errors", queue.Value))).ToArray();
+    }
+
+    private static ulong? QueueCounter(string key, Dictionary<string, ulong> fields) =>
+        fields.TryGetValue(key, out var value) ? value : null;
+
+    private static int? ReadInteger(string directory, string file) =>
+        int.TryParse(ReadFile(directory, file), CultureInfo.InvariantCulture, out var value) ? value : null;
 
     private static ulong? Counter(string? raw) =>
         ulong.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;
