@@ -2,8 +2,10 @@ using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.Options;
 
 namespace FastLinQMonitor.Web;
 
@@ -83,5 +85,26 @@ internal static class DashboardSignIn
             return TypedResults.BadRequest();
         await context.SignOutAsync();
         return TypedResults.LocalRedirect("/sign-in");
+    }
+}
+
+internal sealed class ForwardAuthAuthentication(
+    IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        var usernames = Request.Headers["X-authentik-username"];
+        var ids = Request.Headers["X-authentik-uid"];
+        if (usernames.Count != 1 || ids.Count != 1 || string.IsNullOrWhiteSpace(usernames[0]) ||
+            string.IsNullOrWhiteSpace(ids[0]))
+            return Task.FromResult(AuthenticateResult.NoResult());
+
+        var identity = new ClaimsIdentity([
+            new Claim(ClaimTypes.Name, usernames[0]!),
+            new Claim(ClaimTypes.NameIdentifier, ids[0]!)
+        ], Scheme.Name);
+        return Task.FromResult(AuthenticateResult.Success(
+            new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
     }
 }

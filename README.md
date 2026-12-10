@@ -49,3 +49,12 @@ Keep credentials and TLS keys in the deployment environment.
 The agent keeps source counters nullable so an unsupported statistic is
 distinguishable from zero. The dashboard calculates rates from consecutive
 samples within the same boot and shows a gap across resets or missed polls.
+
+## Authentik
+
+For a dashboard behind Traefik Authentik forward auth, set
+Monitor__UseForwardAuth=true. The dashboard uses X-authentik-username and
+X-authentik-uid from the proxy. Restrict all backend ingress to the trusted
+proxy and configure it to strip inbound identity headers and replace them
+with the verified values from Authentik. Configure this for WebSocket
+requests as well as page requests.

@@ -1,15 +1,19 @@
 @page "/"
 @implements IAsyncDisposable
 @inject SnapshotStore Store
+@inject IConfiguration Configuration
 
 <PageTitle>FastLinQ Monitor</PageTitle>
 
 <header class="topbar">
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span>FastLinQ Monitor</div>
-    <form method="post" action="/sign-out">
-        <AntiforgeryToken />
-        <button class="sign-out" type="submit">Sign out</button>
-    </form>
+    @if (!Configuration.GetValue<bool>("Monitor:UseForwardAuth"))
+    {
+        <form method="post" action="/sign-out">
+            <AntiforgeryToken />
+            <button class="sign-out" type="submit">Sign out</button>
+        </form>
+    }
 </header>
 
 <main class="workspace">
